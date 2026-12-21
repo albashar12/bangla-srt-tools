@@ -1,4 +1,7 @@
-from bangla_srt_tools import clean_cues, main, parse_srt, render_srt, shift_cues
+from bangla_srt_tools import (
+    clean_cues, main, merge_cues, parse_srt, render_srt,
+    shift_cues, split_long_lines,
+)
 
 SAMPLE = """1
 00:00:01,000 --> 00:00:03,500
@@ -48,3 +51,16 @@ def test_cli(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "00:00:02,000 --> 00:00:04,500" in out
     assert "২০২৬" in out
+
+def test_merge_cues_sorted():
+    first = parse_srt(SAMPLE)
+    second = shift_cues(parse_srt(SAMPLE), 10000)
+    merged = merge_cues(second, first)
+    assert [cue.start_ms for cue in merged] == [1000, 4000, 11000, 14000]
+
+
+def test_split_long_lines():
+    cues = parse_srt("1\n00:00:01,000 --> 00:00:03,000\n" + "শব্দ " * 20 + "\n")
+    split = split_long_lines(cues, max_chars=20)
+    assert all(len(line) <= 20 for line in split[0].text.splitlines())
+    assert split[0].start_ms == 1000

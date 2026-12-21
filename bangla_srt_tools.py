@@ -11,8 +11,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-__all__ = ["Cue", "clean_cues", "main", "parse_srt", "render_srt", "shift_cues"]
-__version__ = "0.1.0"
+__all__ = [
+    "Cue", "clean_cues", "main", "merge_cues", "parse_srt",
+    "render_srt", "shift_cues", "split_long_lines",
+]
+__version__ = "0.2.0"
 
 _BANGLA_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -98,6 +101,28 @@ def clean_cues(
         cleaned.append(Cue(cue.start_ms, cue.end_ms, text.strip()))
     return [cue for cue in cleaned if cue.text]
 
+def merge_cues(*cue_lists: list[Cue]) -> list[Cue]:
+    """Merge several cue lists into one, sorted by start time."""
+    merged = [cue for cues in cue_lists for cue in cues]
+    return sorted(merged, key=lambda cue: (cue.start_ms, cue.end_ms))
+
+
+def split_long_lines(cues: list[Cue], max_chars: int = 42) -> list[Cue]:
+    """Wrap long caption lines for vertical video / small screens.
+
+    Lines longer than ``max_chars`` are wrapped at word boundaries;
+    timing is unchanged.
+    """
+    import textwrap
+
+    result = []
+    for cue in cues:
+        lines: list[str] = []
+        for line in cue.text.splitlines():
+            lines.extend(textwrap.wrap(line, width=max_chars) or [""])
+        result.append(Cue(cue.start_ms, cue.end_ms, "\n".join(lines)))
+    return result
+
 
 def main(argv: list[str] | None = None) -> int:
     """CLI: ``bangla-srt-tools input.srt -o output.srt --shift 1.5``."""
@@ -114,6 +139,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--shift", type=float, default=0.0,
         help="shift all cues by this many seconds (negative = earlier)",
+    )
+    parser.add_argument(
+        "--merge", metavar="FILE",
+        help="merge another .srt file into the output, sorted by time",
+    )
+    parser.add_argument(
+        "--split", type=int, metavar="CHARS",
+        help="wrap caption lines longer than CHARS characters",
     )
     parser.add_argument(
         "--keep-english-digits", action="store_true",
@@ -134,6 +167,19 @@ def main(argv: list[str] | None = None) -> int:
         bangla_digits=not args.keep_english_digits,
         strip_tags=not args.keep_tags,
     )
+    if args.merge:
+        try:
+            extra = parse_srt(Path(args.merge).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        cues = merge_cues(cues, clean_cues(
+            extra,
+            bangla_digits=not args.keep_english_digits,
+            strip_tags=not args.keep_tags,
+        ))
+    if args.split:
+        cues = split_long_lines(cues, args.split)
     if args.shift:
         cues = shift_cues(cues, round(args.shift * 1000))
     output = render_srt(cues)
