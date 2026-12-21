@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bangla-srt-tools"
+version = "0.1.0"
+description = "Clean and fix Bangla .srt subtitles: shift timing, Bangla digits, strip tags"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Al Bashar" }]
+keywords = ["bangla", "bengali", "subtitles", "srt", "video", "bangladesh"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Natural Language :: Bengali",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.scripts]
+bangla-srt-tools = "bangla_srt_tools:main"
+
+[project.urls]
+Homepage = "https://github.com/albashar12/bangla-srt-tools"
+Issues = "https://github.com/albashar12/bangla-srt-tools/issues"
+
+[tool.setuptools]
+py-modules = ["bangla_srt_tools"]
