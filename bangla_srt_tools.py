@@ -15,12 +15,15 @@ __all__ = [
     "Cue", "clean_cues", "main", "merge_cues", "parse_srt",
     "render_srt", "shift_cues", "split_long_lines",
 ]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _BANGLA_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 _TAG_RE = re.compile(r"<[^>]+>")
+# Accept the timestamp shapes real tools emit: 1- or 2-digit hours
+# and either a comma (SRT) or a dot before the milliseconds.
 _TIME_RE = re.compile(
-    r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})"
+    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
+    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
 )
 
 
@@ -46,7 +49,7 @@ def _format_ms(ms: int) -> str:
 def parse_srt(content: str) -> list[Cue]:
     """Parse .srt text into cues. Raises ValueError on bad timing."""
     cues: list[Cue] = []
-    blocks = re.split(r"\n\s*\n", content.strip())
+    blocks = re.split(r"\n\s*\n", content.strip().lstrip("\ufeff"))
     for block in blocks:
         if not block.strip():
             continue
@@ -60,6 +63,9 @@ def parse_srt(content: str) -> list[Cue]:
             raise ValueError(f"invalid subtitle timing line: {lines[0]!r}")
         start = _to_ms(*match.groups()[:4])
         end = _to_ms(*match.groups()[4:])
+        if end < start:
+            raise ValueError(
+                f"subtitle cue ends before it starts: {lines[0]!r}")
         cues.append(Cue(start, end, "\n".join(lines[1:]).strip()))
     return cues
 
@@ -115,6 +121,8 @@ def split_long_lines(cues: list[Cue], max_chars: int = 42) -> list[Cue]:
     """
     import textwrap
 
+    if max_chars < 1:
+        raise ValueError("max_chars must be at least 1")
     result = []
     for cue in cues:
         lines: list[str] = []
@@ -149,6 +157,10 @@ def main(argv: list[str] | None = None) -> int:
         help="wrap caption lines longer than CHARS characters",
     )
     parser.add_argument(
+        "--version", action="version",
+        version=f"bangla-srt-tools {__version__}",
+    )
+    parser.add_argument(
         "--keep-english-digits", action="store_true",
         help="do not convert caption digits to Bangla digits",
     )
@@ -178,7 +190,9 @@ def main(argv: list[str] | None = None) -> int:
             bangla_digits=not args.keep_english_digits,
             strip_tags=not args.keep_tags,
         ))
-    if args.split:
+    if args.split is not None:
+        if args.split < 1:
+            parser.error("--split must be at least 1")
         cues = split_long_lines(cues, args.split)
     if args.shift:
         cues = shift_cues(cues, round(args.shift * 1000))

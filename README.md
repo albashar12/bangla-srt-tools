@@ -19,11 +19,7 @@ This tool fixes those three problems in one command.
 
 ## Install
 
-```bash
-pip install bangla-srt-tools
-```
-
-Or from source:
+From source:
 
 ```bash
 git clone https://github.com/albashar12/bangla-srt-tools.git

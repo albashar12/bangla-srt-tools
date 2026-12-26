@@ -1,3 +1,5 @@
+import pytest
+
 from bangla_srt_tools import (
     clean_cues, main, merge_cues, parse_srt, render_srt,
     shift_cues, split_long_lines,
@@ -64,3 +66,27 @@ def test_split_long_lines():
     split = split_long_lines(cues, max_chars=20)
     assert all(len(line) <= 20 for line in split[0].text.splitlines())
     assert split[0].start_ms == 1000
+
+
+def test_parse_srt_with_bom():
+    cues = parse_srt("\ufeff" + SAMPLE)
+    assert len(cues) == 2
+    assert cues[0].start_ms == 1000
+
+
+def test_parse_srt_flexible_timestamps():
+    # Some tools emit 1-digit hours and a dot before milliseconds.
+    cues = parse_srt("1\n0:00:01.500 --> 0:00:03.000\nহাই\n")
+    assert cues[0].start_ms == 1500
+    assert cues[0].end_ms == 3000
+    assert "00:00:01,500 --> 00:00:03,000" in render_srt(cues)
+
+
+def test_parse_srt_rejects_cue_ending_before_start():
+    with pytest.raises(ValueError):
+        parse_srt("1\n00:00:03,000 --> 00:00:02,000\nউল্টো\n")
+
+
+def test_split_long_lines_rejects_bad_width():
+    with pytest.raises(ValueError):
+        split_long_lines(parse_srt(SAMPLE), max_chars=0)
