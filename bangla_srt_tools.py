@@ -13,17 +13,18 @@ from dataclasses import dataclass
 
 __all__ = [
     "Cue", "clean_cues", "main", "merge_cues", "parse_srt",
-    "render_srt", "shift_cues", "split_long_lines",
+    "render_srt", "render_vtt", "shift_cues", "split_long_lines",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _BANGLA_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 _TAG_RE = re.compile(r"<[^>]+>")
-# Accept the timestamp shapes real tools emit: 1- or 2-digit hours
-# and either a comma (SRT) or a dot before the milliseconds.
+# Accept the timestamp shapes real tools emit: 1- or 2-digit hours,
+# either a comma (SRT) or a dot before the milliseconds, 1-3 digit
+# milliseconds, or no milliseconds at all.
 _TIME_RE = re.compile(
-    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
-    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
+    r"(\d{1,2}):(\d{2}):(\d{2})(?:[,.](\d{1,3}))?\s*-->\s*"
+    r"(\d{1,2}):(\d{2}):(\d{2})(?:[,.](\d{1,3}))?"
 )
 
 
@@ -34,16 +35,23 @@ class Cue:
     text: str
 
 
-def _to_ms(hours: str, minutes: str, seconds: str, millis: str) -> int:
-    return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+def _to_ms(hours: str, minutes: str, seconds: str,
+           millis: str | None) -> int:
+    if int(minutes) >= 60 or int(seconds) >= 60:
+        raise ValueError(
+            f"invalid subtitle timestamp: {hours}:{minutes}:{seconds}")
+    # ",5" means 500 ms and ",50" means 50 ms: pad on the right.
+    millis_value = int((millis or "0").ljust(3, "0"))
+    return ((int(hours) * 60 + int(minutes)) * 60
+            + int(seconds)) * 1000 + millis_value
 
 
-def _format_ms(ms: int) -> str:
+def _format_ms(ms: int, separator: str = ",") -> str:
     ms = max(0, ms)
     hours, ms = divmod(ms, 3_600_000)
     minutes, ms = divmod(ms, 60_000)
     seconds, millis = divmod(ms, 1000)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}{separator}{millis:03d}"
 
 
 def parse_srt(content: str) -> list[Cue]:
@@ -79,15 +87,34 @@ def render_srt(cues: list[Cue]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+def render_vtt(cues: list[Cue]) -> str:
+    """Render cues as WebVTT, for web video players.
+
+    Same cues as render_srt(), with the WEBVTT header and a dot
+    before the milliseconds instead of a comma.
+    """
+    blocks = [
+        f"{_format_ms(cue.start_ms, '.')} --> {_format_ms(cue.end_ms, '.')}"
+        f"\n{cue.text}"
+        for cue in cues
+    ]
+    return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"
+
+
 def shift_cues(cues: list[Cue], offset_ms: int) -> list[Cue]:
     """Move every cue by ``offset_ms`` (negative = earlier).
 
-    Cues are clamped so no timestamp goes below zero.
+    A cue that would start before zero is clamped to zero; a cue
+    shifted entirely before zero is dropped, instead of leaving a
+    broken zero-length cue at 00:00:00,000.
     """
-    return [
-        Cue(max(0, cue.start_ms + offset_ms), max(0, cue.end_ms + offset_ms), cue.text)
-        for cue in cues
-    ]
+    shifted = []
+    for cue in cues:
+        end = cue.end_ms + offset_ms
+        if end <= 0:
+            continue
+        shifted.append(Cue(max(0, cue.start_ms + offset_ms), end, cue.text))
+    return shifted
 
 
 def clean_cues(
@@ -127,7 +154,12 @@ def split_long_lines(cues: list[Cue], max_chars: int = 42) -> list[Cue]:
     for cue in cues:
         lines: list[str] = []
         for line in cue.text.splitlines():
-            lines.extend(textwrap.wrap(line, width=max_chars) or [""])
+            # Never break inside a word: splitting a Bangla word can
+            # tear a conjunct (ক্ষ, ত্র) into unreadable pieces. A
+            # single word longer than max_chars stays on its own line.
+            lines.extend(textwrap.wrap(
+                line, width=max_chars,
+                break_long_words=False, break_on_hyphens=False) or [""])
         result.append(Cue(cue.start_ms, cue.end_ms, "\n".join(lines)))
     return result
 
@@ -157,6 +189,10 @@ def main(argv: list[str] | None = None) -> int:
         help="wrap caption lines longer than CHARS characters",
     )
     parser.add_argument(
+        "--vtt", action="store_true",
+        help="write WebVTT (.vtt) instead of .srt, for web players",
+    )
+    parser.add_argument(
         "--version", action="version",
         version=f"bangla-srt-tools {__version__}",
     )
@@ -169,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
         help="do not strip HTML formatting tags from captions",
     )
     args = parser.parse_args(argv)
+    import math
+
+    if not math.isfinite(args.shift):
+        parser.error("--shift must be a finite number of seconds")
     try:
         cues = parse_srt(Path(args.input).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
@@ -196,11 +236,15 @@ def main(argv: list[str] | None = None) -> int:
         cues = split_long_lines(cues, args.split)
     if args.shift:
         cues = shift_cues(cues, round(args.shift * 1000))
-    output = render_srt(cues)
-    if args.output:
-        Path(args.output).write_text(output, encoding="utf-8")
-    else:
-        sys.stdout.write(output)
+    output = render_vtt(cues) if args.vtt else render_srt(cues)
+    try:
+        if args.output:
+            Path(args.output).write_text(output, encoding="utf-8")
+        else:
+            sys.stdout.write(output)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

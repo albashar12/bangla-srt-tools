@@ -1,7 +1,7 @@
 import pytest
 
 from bangla_srt_tools import (
-    clean_cues, main, merge_cues, parse_srt, render_srt,
+    clean_cues, main, merge_cues, parse_srt, render_srt, render_vtt,
     shift_cues, split_long_lines,
 )
 
@@ -30,9 +30,12 @@ def test_shift_cues():
 
 
 def test_shift_clamps_at_zero():
+    # First cue shifts entirely before zero and is dropped; the
+    # second is clamped to start at zero.
     cues = shift_cues(parse_srt(SAMPLE), -5000)
+    assert len(cues) == 1
     assert cues[0].start_ms == 0
-    assert cues[0].end_ms == 0
+    assert cues[0].end_ms == 1000
 
 
 def test_clean_cues_bangla_digits_and_tags():
@@ -90,3 +93,37 @@ def test_parse_srt_rejects_cue_ending_before_start():
 def test_split_long_lines_rejects_bad_width():
     with pytest.raises(ValueError):
         split_long_lines(parse_srt(SAMPLE), max_chars=0)
+
+
+def test_parse_srt_rejects_impossible_timestamp():
+    with pytest.raises(ValueError):
+        parse_srt("1\n00:99:99,000 --> 00:99:99,500\nx\n")
+
+
+def test_parse_srt_short_or_missing_millis():
+    cues = parse_srt("1\n00:00:01,5 --> 00:00:02\nx\n")
+    assert cues[0].start_ms == 1500
+    assert cues[0].end_ms == 2000
+
+
+def test_split_long_lines_keeps_words_whole():
+    # Breaking inside a Bangla word tears conjuncts apart.
+    word = "ক্ষত্রিয়ক্ষত্রিয়ক্ষত্রিয়"
+    cues = parse_srt(f"1\n00:00:01,000 --> 00:00:03,000\n{word}\n")
+    split = split_long_lines(cues, max_chars=5)
+    assert split[0].text == word
+
+
+def test_render_vtt():
+    vtt = render_vtt(parse_srt(SAMPLE))
+    assert vtt.startswith("WEBVTT\n")
+    assert "00:00:01.000 --> 00:00:03.500" in vtt
+
+
+def test_cli_vtt_and_bad_shift(tmp_path, capsys):
+    source = tmp_path / "in.srt"
+    source.write_text(SAMPLE, encoding="utf-8")
+    assert main([str(source), "--vtt"]) == 0
+    assert capsys.readouterr().out.startswith("WEBVTT")
+    with pytest.raises(SystemExit):
+        main([str(source), "--shift", "nan"])

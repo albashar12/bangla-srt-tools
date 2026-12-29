@@ -38,6 +38,9 @@ bangla-srt-tools input.srt -o output.srt --shift -0.8 --keep-english-digits
 
 # Merge two subtitle files and wrap long lines for vertical video
 bangla-srt-tools part1.srt --merge part2.srt --split 32 -o full.srt
+
+# Export WebVTT for a web video player
+bangla-srt-tools input.srt --vtt -o output.vtt
 ```
 
 As a library:
@@ -54,7 +57,8 @@ open("output.srt", "w", encoding="utf-8").write(render_srt(cues))
 
 - [x] Merge two subtitle files
 - [x] Split long caption lines for vertical video
-- [ ] .vtt support
+- [x] .vtt (WebVTT) export
+- [ ] .vtt import
 
 ## License
 
